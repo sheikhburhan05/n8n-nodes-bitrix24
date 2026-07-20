@@ -10,6 +10,7 @@ import {
 import { FieldRegistry } from "./FieldRegistry";
 import { ResourceHandlerFactory } from "./handlers/ResourceHandlerFactory";
 import { makeStandardBitrix24Call } from "./GenericFunctions";
+import { logBitrix24BuildInfo } from "./buildInfo";
 
 /**
  * Bitrix24 Node Implementation
@@ -930,6 +931,8 @@ export class Bitrix24 implements INodeType {
 
   async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
     const resource = this.getNodeParameter("resource", 0) as string;
+    const operation = this.getNodeParameter("operation", 0) as string;
+    logBitrix24BuildInfo(`execute resource=${resource} operation=${operation}`);
 
     try {
       // Create resource handler and process all items

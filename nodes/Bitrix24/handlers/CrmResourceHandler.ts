@@ -11,6 +11,7 @@ import {
   CRM_ENTITY_MAPPING,
   CRM_OPERATION_MAPPING,
 } from "../descriptions/CrmDescription";
+import { logBitrix24BuildInfo } from "../buildInfo";
 
 /**
  * Handler for Bitrix24 CRM operations
@@ -144,8 +145,40 @@ export class CrmResourceHandler extends ResourceHandlerBase {
 
         const body = this.buildRequestBody(operationType, entityType, i);
 
+        const isListOperation =
+          operationType === "list" || operationType === "getAll";
+        const returnAll = isListOperation
+          ? (this.getNodeParameter("returnAll", i, true) as boolean)
+          : false;
+
+        let maxPages = 1;
+        const apiCallOptions: IDataObject = {};
+
+        if (isListOperation && !returnAll) {
+          const limit = this.getNodeParameter("limit", i, 50) as number;
+          maxPages = this.getNodeParameter("maxPages", i, 1) as number;
+
+          logBitrix24BuildInfo(
+            `CrmResourceHandler ${entityType}.${operationType} returnAll=false limit=${limit} maxPages=${maxPages}`
+          );
+
+          apiCallOptions.maxRecords = limit;
+          apiCallOptions.maxPages = maxPages;
+        } else if (isListOperation && returnAll) {
+          logBitrix24BuildInfo(
+            `CrmResourceHandler ${entityType}.${operationType} returnAll=true`
+          );
+        }
+
         // Make API call
-        const responseData = await this.makeApiCall(endpoint, body, {}, i);
+        const responseData = await this.makeApiCall(
+          endpoint,
+          body,
+          {},
+          i,
+          isListOperation && returnAll,
+          apiCallOptions
+        );
         this.addResponseToReturnData(responseData, i);
       } catch (error) {
         if (this.continueOnFail()) {

@@ -40,6 +40,7 @@
   "main": "index.js",
   "scripts": {
     "build": "tsc && gulp build:icons",
+    "deploy:docker": "bash scripts/deploy-docker.sh",
     "dev": "tsc --watch",
     "format": "prettier --write '**/*.ts'",
     "lint": "eslint . --ext .ts",

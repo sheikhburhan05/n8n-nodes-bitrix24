@@ -11,6 +11,8 @@ import {
   bitrix24Request,
 } from "../GenericFunctions";
 
+import { logBitrix24BuildInfo } from "../buildInfo";
+
 // Import the options interface from the factory
 import { IResourceHandlerOptions } from "./ResourceHandlerFactory";
 
@@ -60,9 +62,10 @@ export abstract class ResourceHandlerBase {
     body: IDataObject = {},
     queryParams: IDataObject = {},
     itemIndex: number = 0,
-    getAllItems: boolean = false
+    getAllItems: boolean = false,
+    callOptions: IDataObject = {}
   ): Promise<any> {
-    // Add this log to always show when the function is called
+    logBitrix24BuildInfo(`makeApiCall endpoint=${endpoint} getAllItems=${getAllItems}`);
     console.log(`=== RESOURCE HANDLER MAKE API CALL: ${endpoint} ===`);
 
     try {
@@ -146,6 +149,7 @@ export abstract class ResourceHandlerBase {
         const apiCallOptions: IDataObject = {
           debug: true,
           authType: authType.toLowerCase(),
+          ...callOptions,
         };
 
         // Add accessToken to options if it exists

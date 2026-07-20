@@ -12,6 +12,8 @@ import {
 } from "n8n-workflow";
 import { NodeApiError } from "n8n-workflow";
 
+import { logBitrix24BuildInfo } from "./buildInfo";
+
 // Custom interface for HTTP request options with formData
 interface IExtendedHttpRequestOptions extends IHttpRequestOptions {
   formData?: { [key: string]: any };
@@ -512,12 +514,350 @@ export async function makeStandardBitrix24Call(
     console.log(`makeStandardBitrix24Call: Using accessToken from callOptions`);
   }
 
+  if (getAllItems) {
+    logBitrix24BuildInfo(`makeStandardBitrix24Call getAllItems=true endpoint=${endpoint}`);
+    return await bitrix24RequestAllPages.call(
+      this,
+      endpoint,
+      body,
+      qs,
+      options
+    );
+  }
+
+  const maxRecords = Number(callOptions.maxRecords ?? 0);
+  if (maxRecords > 0) {
+    const maxPages = Number(callOptions.maxPages ?? 1);
+    logBitrix24BuildInfo(
+      `makeStandardBitrix24Call maxRecords=${maxRecords} maxPages=${maxPages} endpoint=${endpoint}`
+    );
+    return await bitrix24RequestLimited.call(
+      this,
+      endpoint,
+      body,
+      qs,
+      options,
+      maxRecords,
+      maxPages
+    );
+  }
+
   // Make the API call
   return await bitrix24Request.call(this, endpoint, body, qs, options);
 }
 
+export const DEFAULT_BITRIX24_PAGE_SIZE = 50;
+
+/**
+ * Determine whether a paginated Bitrix24 list response has another page.
+ */
+function hasMoreBitrix24Pages(
+  responseData: IDataObject,
+  pageResults: IDataObject[],
+  pageSize: number
+): boolean {
+  if (responseData.error) {
+    return false;
+  }
+
+  if (responseData.next == null) {
+    return false;
+  }
+
+  return pageResults.length >= pageSize;
+}
+
+/**
+ * Fetch all pages from a Bitrix24 list API endpoint.
+ * Uses the `next` cursor from each response until no further pages remain.
+ */
+export async function bitrix24RequestAllPages(
+  this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
+  endpoint: string,
+  body: IDataObject = {},
+  qs: IDataObject = {},
+  options: IDataObject = {},
+  extractResults?: (responseData: IDataObject) => IDataObject[]
+): Promise<IDataObject> {
+  const allResults: IDataObject[] = [];
+  let start =
+    qs.start !== undefined
+      ? Number(qs.start)
+      : body.start !== undefined
+        ? Number(body.start)
+        : 0;
+  const pageSize = DEFAULT_BITRIX24_PAGE_SIZE;
+  const requestBody: IDataObject = { ...body };
+  delete requestBody.limit;
+  delete requestBody.start;
+
+  const defaultExtract = (data: IDataObject): IDataObject[] => {
+    if (Array.isArray(data.result)) {
+      return data.result as IDataObject[];
+    }
+    return [];
+  };
+
+  const getResults = extractResults ?? defaultExtract;
+  let responseData: IDataObject = {};
+  let total: number | undefined;
+
+  do {
+    const pageQs: IDataObject = { ...qs, start };
+    const pageBody: IDataObject = { ...requestBody };
+
+    console.log(
+      `[Bitrix24 pagination] endpoint=${endpoint} page=${Math.floor(start / pageSize) + 1} start=${start} apiPageSize=${pageSize}`
+    );
+
+    responseData = (await bitrix24Request.call(
+      this,
+      endpoint,
+      pageBody,
+      pageQs,
+      options
+    )) as IDataObject;
+
+    if (responseData?.error) {
+      return responseData;
+    }
+
+    const pageResults = getResults(responseData);
+    allResults.push(...pageResults);
+
+    console.log(
+      `[Bitrix24 pagination] endpoint=${endpoint} pageResults=${pageResults.length} totalSoFar=${allResults.length} next=${responseData.next ?? "none"}`
+    );
+
+    if (responseData.total !== undefined) {
+      total = Number(responseData.total);
+    }
+
+    if (!hasMoreBitrix24Pages(responseData, pageResults, pageSize)) {
+      break;
+    }
+
+    start = Number(responseData.next);
+  } while (true);
+
+  return {
+    result: allResults,
+    total: total ?? allResults.length,
+  };
+}
+
+/**
+ * Fetch list records with a total cap and optional multi-page support.
+ * Bitrix24 list methods always return up to 50 records per page and ignore a limit parameter.
+ */
+export async function bitrix24RequestLimited(
+  this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
+  endpoint: string,
+  body: IDataObject = {},
+  qs: IDataObject = {},
+  options: IDataObject = {},
+  maxRecords: number,
+  maxPages: number = 1,
+  extractResults?: (responseData: IDataObject) => IDataObject[]
+): Promise<IDataObject> {
+  const allResults: IDataObject[] = [];
+  let start =
+    qs.start !== undefined
+      ? Number(qs.start)
+      : body.start !== undefined
+        ? Number(body.start)
+        : 0;
+  const pageSize = DEFAULT_BITRIX24_PAGE_SIZE;
+  const requestBody: IDataObject = { ...body };
+  delete requestBody.limit;
+  delete requestBody.start;
+
+  const defaultExtract = (data: IDataObject): IDataObject[] => {
+    if (Array.isArray(data.result)) {
+      return data.result as IDataObject[];
+    }
+    return [];
+  };
+
+  const getResults = extractResults ?? defaultExtract;
+  let responseData: IDataObject = {};
+  let total: number | undefined;
+  let pageNumber = 0;
+
+  logBitrix24BuildInfo(
+    `bitrix24RequestLimited endpoint=${endpoint} maxRecords=${maxRecords} maxPages=${maxPages} apiPageSize=${pageSize}`
+  );
+
+  do {
+    pageNumber++;
+    const pageQs: IDataObject = { ...qs, start };
+    const pageBody: IDataObject = { ...requestBody };
+
+    console.log(
+      `[Bitrix24 pagination] endpoint=${endpoint} page=${pageNumber}/${maxPages} start=${start} apiPageSize=${pageSize}`
+    );
+
+    responseData = (await bitrix24Request.call(
+      this,
+      endpoint,
+      pageBody,
+      pageQs,
+      options
+    )) as IDataObject;
+
+    if (responseData?.error) {
+      return responseData;
+    }
+
+    const pageResults = getResults(responseData);
+    allResults.push(...pageResults);
+
+    console.log(
+      `[Bitrix24 pagination] endpoint=${endpoint} page=${pageNumber}/${maxPages} pageResults=${pageResults.length} totalSoFar=${allResults.length} next=${responseData.next ?? "none"}`
+    );
+
+    if (responseData.total !== undefined) {
+      total = Number(responseData.total);
+    }
+
+    if (allResults.length >= maxRecords) {
+      console.log(
+        `[Bitrix24 pagination] endpoint=${endpoint} stopping: reached maxRecords=${maxRecords}`
+      );
+      break;
+    }
+
+    if (pageNumber >= maxPages) {
+      console.log(
+        `[Bitrix24 pagination] endpoint=${endpoint} stopping: reached maxPages=${maxPages}`
+      );
+      break;
+    }
+
+    if (!hasMoreBitrix24Pages(responseData, pageResults, pageSize)) {
+      console.log(
+        `[Bitrix24 pagination] endpoint=${endpoint} stopping: no more pages`
+      );
+      break;
+    }
+
+    start = Number(responseData.next);
+  } while (true);
+
+  const trimmedResults = allResults.slice(0, maxRecords);
+
+  console.log(
+    `[Bitrix24 pagination] endpoint=${endpoint} returning ${trimmedResults.length} record(s) (fetched ${allResults.length}, maxRecords=${maxRecords})`
+  );
+
+  return {
+    result: trimmedResults,
+    total: total ?? trimmedResults.length,
+  };
+}
+
+/**
+ * @deprecated Use bitrix24RequestLimited instead.
+ * Fetch up to a fixed number of pages from a Bitrix24 list API endpoint.
+ */
+export async function bitrix24RequestMaxPages(
+  this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
+  endpoint: string,
+  body: IDataObject = {},
+  qs: IDataObject = {},
+  options: IDataObject = {},
+  maxPages: number,
+  extractResults?: (responseData: IDataObject) => IDataObject[]
+): Promise<IDataObject> {
+  const allResults: IDataObject[] = [];
+  let start =
+    qs.start !== undefined
+      ? Number(qs.start)
+      : body.start !== undefined
+        ? Number(body.start)
+        : 0;
+  const pageSize =
+    qs.limit !== undefined
+      ? Number(qs.limit)
+      : body.limit !== undefined
+        ? Number(body.limit)
+        : DEFAULT_BITRIX24_PAGE_SIZE;
+
+  const defaultExtract = (data: IDataObject): IDataObject[] => {
+    if (Array.isArray(data.result)) {
+      return data.result as IDataObject[];
+    }
+    return [];
+  };
+
+  const getResults = extractResults ?? defaultExtract;
+  let responseData: IDataObject = {};
+  let total: number | undefined;
+  let pageNumber = 0;
+
+  logBitrix24BuildInfo(
+    `bitrix24RequestMaxPages endpoint=${endpoint} maxPages=${maxPages} pageSize=${pageSize}`
+  );
+
+  do {
+    pageNumber++;
+    const pageQs: IDataObject = { ...qs, start };
+    const pageBody: IDataObject = { ...body };
+    delete pageBody.start;
+
+    console.log(
+      `[Bitrix24 pagination] endpoint=${endpoint} page=${pageNumber}/${maxPages} start=${start} pageSize=${pageSize}`
+    );
+
+    responseData = (await bitrix24Request.call(
+      this,
+      endpoint,
+      pageBody,
+      pageQs,
+      options
+    )) as IDataObject;
+
+    if (responseData?.error) {
+      return responseData;
+    }
+
+    const pageResults = getResults(responseData);
+    allResults.push(...pageResults);
+
+    console.log(
+      `[Bitrix24 pagination] endpoint=${endpoint} page=${pageNumber}/${maxPages} pageResults=${pageResults.length} totalSoFar=${allResults.length} next=${responseData.next ?? "none"}`
+    );
+
+    if (responseData.total !== undefined) {
+      total = Number(responseData.total);
+    }
+
+    if (pageNumber >= maxPages) {
+      console.log(
+        `[Bitrix24 pagination] endpoint=${endpoint} stopping: reached maxPages=${maxPages}`
+      );
+      break;
+    }
+
+    if (!hasMoreBitrix24Pages(responseData, pageResults, pageSize)) {
+      console.log(
+        `[Bitrix24 pagination] endpoint=${endpoint} stopping: no more pages`
+      );
+      break;
+    }
+
+    start = Number(responseData.next);
+  } while (true);
+
+  return {
+    result: allResults,
+    total: total ?? allResults.length,
+  };
+}
+
 /**
  * Make an API request to load all items from paginated Bitrix24 API
+ * when results are nested under a property in the response (e.g. result.items).
  */
 export async function bitrix24ApiRequestAllItems(
   this: IExecuteFunctions | IHookFunctions | ILoadOptionsFunctions,
@@ -525,64 +865,83 @@ export async function bitrix24ApiRequestAllItems(
   endpoint: string,
   body: IDataObject = {},
   query: IDataObject = {},
-  uri?: string
+  options: IDataObject = {}
 ) {
-  const returnData: IDataObject[] = [];
-  let responseData;
-
-  // Đảm bảo query là một đối tượng và start là một thuộc tính
   if (typeof query !== "object") {
     query = {};
   }
 
-  // Đặt giá trị start ban đầu
-  query.start = typeof query.start === "undefined" ? 0 : query.start;
+  const extractResults = (
+    responseData: IDataObject
+  ): IDataObject[] | null => {
+    if (!responseData?.result) {
+      return null;
+    }
+
+    if (responseData.result[propertyName] === undefined) {
+      return null;
+    }
+
+    const value = responseData.result[propertyName];
+    if (Array.isArray(value)) {
+      return value as IDataObject[];
+    }
+
+    if (value) {
+      return [value as IDataObject];
+    }
+
+    return [];
+  };
+
+  const allResults: IDataObject[] = [];
+  let start =
+    query.start !== undefined ? Number(query.start) : 0;
+  const pageSize =
+    query.limit !== undefined
+      ? Number(query.limit)
+      : DEFAULT_BITRIX24_PAGE_SIZE;
+  let responseData: IDataObject = {};
+  let total: number | undefined;
 
   do {
-    try {
-      // Use the unified request method
-      responseData = await bitrix24Request.call(
-        this,
-        endpoint,
-        body,
-        query,
-        uri
-      );
+    const pageQs: IDataObject = { ...query, start };
 
-      // If the response has result but the property name doesn't exist, return full response
-      if (
-        !responseData ||
-        !responseData.result ||
-        responseData.result[propertyName] === undefined
-      ) {
-        return responseData;
-      }
+    responseData = (await bitrix24Request.call(
+      this,
+      endpoint,
+      body,
+      pageQs,
+      options
+    )) as IDataObject;
 
-      // If the property is not an array
-      if (!Array.isArray(responseData.result[propertyName])) {
-        if (responseData.result[propertyName]) {
-          returnData.push(responseData.result[propertyName] as IDataObject);
-        }
-        break;
-      }
+    if (responseData?.error) {
+      return responseData;
+    }
 
-      // Add the items to our return data
-      returnData.push.apply(
-        returnData,
-        responseData.result[propertyName] as IDataObject[]
-      );
+    const pageResults = extractResults(responseData);
+    if (pageResults === null) {
+      return responseData;
+    }
 
-      // Increment the start position for the next page
-      // Đảm bảo chuyển start thành số trước khi tăng
-      query.start = parseInt(query.start as string, 10) + 50; // Default Bitrix24 page size
-    } catch (error) {
+    allResults.push(...pageResults);
+
+    if (responseData.total !== undefined) {
+      total = Number(responseData.total);
+    }
+
+    if (!hasMoreBitrix24Pages(responseData, pageResults, pageSize)) {
       break;
     }
-  } while (responseData.result[propertyName]?.length > 0);
 
-  // Return the full collected data
+    start = Number(responseData.next);
+  } while (true);
+
   return {
-    result: returnData,
+    result: {
+      [propertyName]: allResults,
+    },
+    total: total ?? allResults.length,
   };
 }
 

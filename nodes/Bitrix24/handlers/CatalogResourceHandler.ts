@@ -406,7 +406,8 @@ export class CatalogResourceHandler extends ResourceHandlerBase {
       endpoint,
       params,
       {},
-      itemIndex
+      itemIndex,
+      returnAll
     );
 
     this.returnData.push({

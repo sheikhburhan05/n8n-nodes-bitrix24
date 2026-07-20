@@ -237,6 +237,63 @@ const dealCategoryField: INodeProperties = {
   },
 };
 
+// Return All field for list operations
+const returnAllField: INodeProperties = {
+  displayName: "Return All",
+  name: "returnAll",
+  type: "boolean",
+  displayOptions: {
+    show: {
+      resource: ["crm"],
+      operation: ["getAll"],
+    },
+  },
+  default: true,
+  description:
+    "Whether to automatically fetch all pages of results. When enabled, the node follows the API `next` cursor until all records are retrieved.",
+};
+
+// Limit field for single-page list operations
+const limitField: INodeProperties = {
+  displayName: "Limit",
+  name: "limit",
+  type: "number",
+  displayOptions: {
+    show: {
+      resource: ["crm"],
+      operation: ["getAll"],
+      returnAll: [false],
+    },
+  },
+  typeOptions: {
+    minValue: 1,
+    maxValue: 500,
+  },
+  default: 50,
+  description:
+    "Maximum total records to return. Bitrix24 always returns up to 50 records per API page; results are trimmed to this limit.",
+};
+
+const maxPagesField: INodeProperties = {
+  displayName: "Max Pages to Load",
+  name: "maxPages",
+  type: "number",
+  displayOptions: {
+    show: {
+      resource: ["crm"],
+      operation: ["getAll"],
+      returnAll: [false],
+    },
+  },
+  typeOptions: {
+    minValue: 1,
+    maxValue: 100,
+  },
+  default: 1,
+  description:
+    "Maximum number of Bitrix24 API pages to request (50 records per page). Fetching stops early once the Limit is reached.",
+};
+
 // Options Collection for List operations
 const optionsCollection: INodeProperties = {
   displayName: "Options",
@@ -393,6 +450,9 @@ export const crmFields = [
   recordIdField,
   dealCategoryField,
   dynamicFieldsCollection,
+  returnAllField,
+  limitField,
+  maxPagesField,
   optionsCollection,
   phoneFieldsCollection,
   emailFieldsCollection,

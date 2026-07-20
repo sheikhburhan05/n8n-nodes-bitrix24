@@ -11,6 +11,7 @@ dist/
 # Environment variables
 .env
 .env.local
+.n8n-deploy.env
 .env.development.local
 .env.test.local
 .env.production.local

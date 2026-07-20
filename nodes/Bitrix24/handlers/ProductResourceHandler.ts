@@ -296,7 +296,9 @@ export class ProductResourceHandler extends ResourceHandlerBase {
       this.executeFunctions,
       endpoint,
       params,
-      itemIndex
+      {},
+      itemIndex,
+      returnAll
     );
 
     this.returnData.push({
